@@ -105,6 +105,7 @@ curl -X POST http://127.0.0.1:8000/ask \
 | Status | Meaning |
 |---|---|
 | 200 | Answered, including "Not found in provided database" |
+| 400 | The request body couldn't be read, for example because it isn't UTF-8 |
 | 422 | Missing, empty, too long or otherwise invalid question |
 | 502 | The Gemini request failed |
 | 500 | Any other failure, including a blocked or empty Gemini response |
