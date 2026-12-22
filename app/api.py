@@ -56,10 +56,21 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+def is_usable(answer: Any) -> bool:
+    # The final answer can come from model-written JSON, so it may not be text, or may
+    # contain broken Unicode that can't be sent in a response.
+    if not isinstance(answer, str) or not answer.strip():
+        return False
+    try:
+        answer.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def usable_answer(result: dict[str, Any]) -> str | None:
-    # The final answer can come from model-written JSON, so it may not be text.
     for answer in (result["final_answer"], result["draft_answer"]):
-        if isinstance(answer, str) and answer.strip():
+        if is_usable(answer):
             return answer
     return None
 

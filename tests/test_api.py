@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import PermissionDenied, ResourceExhausted, RetryError
 
-from app.api import app, get_agent
+from app.api import app, get_agent, run_lock
 
 
 class FakeAgent:
@@ -115,6 +115,17 @@ def test_ac1_ask_falls_back_to_draft_answer(client_for, final_answer):
     agent = FakeAgent(final_answer=final_answer)
 
     response = client_for(agent).post("/ask", json={"question": "What is 460-ET?"})
+
+    assert response.status_code == 200
+    assert response.json()["answer"] == "Draft answer"
+
+
+# Gemini's JSON can contain half a character pair, which can't be sent in a response.
+def test_ac1_ask_falls_back_when_answer_has_broken_unicode(client_for):
+    client_for(FakeAgent(final_answer="Broken \ud800 answer"))
+    client = TestClient(app, raise_server_exceptions=False)
+
+    response = client.post("/ask", json={"question": "What is 460-ET?"})
 
     assert response.status_code == 200
     assert response.json()["answer"] == "Draft answer"
@@ -241,6 +252,17 @@ def test_decision3_ask_returns_500_on_unexpected_error(client_for, error):
     assert response.json() == {"detail": "The question could not be answered."}
 
 
+def test_decision3_ask_returns_500_when_both_answers_have_broken_unicode(client_for):
+    client_for(FakeAgent(final_answer="Broken \ud800", draft_answer="Broken \udfff"))
+    client = TestClient(app, raise_server_exceptions=False)
+
+    response = client.post("/ask", json={"question": "What is 460-ET?"})
+
+    assert response.status_code == 500
+    assert response.headers["content-type"] == "application/json"
+    assert response.json() == {"detail": "The question could not be answered."}
+
+
 @pytest.mark.parametrize("empty", [None, "", "  "])
 def test_decision10_ask_returns_500_when_both_answers_are_empty(client_for, empty):
     client_for(FakeAgent(final_answer=empty, draft_answer=empty))
@@ -254,22 +276,24 @@ def test_decision10_ask_returns_500_when_both_answers_are_empty(client_for, empt
 
 
 @pytest.mark.parametrize(
-    "agent, logged",
+    "agent, question, logged",
     [
-        (FakeAgent(final_answer="secret-answer"), None),
-        (FakeAgent(error=PermissionDenied("secret-error")), "PermissionDenied"),
-        (FakeAgent(error=RuntimeError("secret-error")), "RuntimeError"),
+        (FakeAgent(final_answer="secret-answer"), "secret-question", None),
+        (FakeAgent(error=PermissionDenied("secret-error")), "secret-question", "PermissionDenied"),
+        (FakeAgent(error=RuntimeError("secret-error")), "secret-question", "RuntimeError"),
+        (FakeAgent(final_answer="", draft_answer=""), "secret-question", "no usable answer"),
+        (FakeAgent(), ["secret-question"], None),
     ],
-    ids=["success", "gemini_error", "unexpected_error"],
+    ids=["success", "gemini_error", "unexpected_error", "empty_answers", "invalid_question"],
 )
 def test_decision6_ask_does_not_log_or_save_content(
-    client_for, caplog, monkeypatch, tmp_path, agent, logged
+    client_for, caplog, monkeypatch, tmp_path, agent, question, logged
 ):
     monkeypatch.chdir(tmp_path)
     caplog.set_level("DEBUG")
 
     # This client re-raises unhandled errors, which the server would log in full.
-    client_for(agent).post("/ask", json={"question": "secret-question"})
+    client_for(agent).post("/ask", json={"question": question})
 
     assert "secret" not in caplog.text
     if logged:
@@ -303,6 +327,18 @@ def test_decision8_ask_runs_one_question_at_a_time(client_for):
     assert [response.status_code for response in responses] == [200] * 5
     assert len(agent.questions) == 5
     assert agent.most_active == 1
+
+
+def test_decision8_ask_works_after_a_failed_question(client_for):
+    agent = FakeAgent(error=RuntimeError("internal details"))
+    client = client_for(agent)
+
+    assert client.post("/ask", json={"question": "First"}).status_code == 500
+    # Checked first, because a lock left held would make the next request hang.
+    assert not run_lock.locked()
+
+    agent.error = None
+    assert client.post("/ask", json={"question": "Second"}).status_code == 200
 
 
 def test_ac3_health_responds_while_question_is_running(client_for):
