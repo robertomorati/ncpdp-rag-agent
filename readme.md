@@ -78,6 +78,50 @@ python -m app.main
 ```
 
 
+### 5. Run the API
+
+Requires Python 3.12, `GEMINI_API_KEY` in `.env`, and the vector database from step 3. The server won't start without the key. If the database is missing, it still starts but finds no answers.
+
+```bash
+python -m uvicorn app.api:app --host 127.0.0.1 --port 8000
+```
+
+Check that it's running:
+
+```bash
+curl http://127.0.0.1:8000/health
+# {"status":"ok"}
+```
+
+Ask a question (1 to 2,000 characters):
+
+```bash
+curl -X POST http://127.0.0.1:8000/ask \
+  -H "Content-Type: application/json" \
+  -d '{"question": "What is field 460-ET?"}'
+# {"question":"What is field 460-ET?","answer":"..."}
+```
+
+| Status | Meaning |
+|---|---|
+| 200 | Answered, including "Not found in provided database" |
+| 400 | The request body couldn't be read, for example because it isn't UTF-8 |
+| 422 | Missing, empty, too long or otherwise invalid question |
+| 502 | The Gemini request failed |
+| 500 | Any other failure, including a blocked or empty Gemini response |
+
+Questions run one at a time, so use a single server process. The API has no authentication or rate limiting: don't expose it publicly.
+
+
+## Tests
+
+The tests use a fake agent, so they don't need an API key or the vector database.
+
+```bash
+python -m pytest tests
+```
+
+
 ## Usage
 
 ```
