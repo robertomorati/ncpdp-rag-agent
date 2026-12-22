@@ -208,6 +208,20 @@ def test_ac2_ask_rejects_malformed_json(client_for):
     assert response.status_code == 422
 
 
+# FastAPI returns this 400 itself, so an upgrade could change it. The readme documents it.
+def test_ac2_ask_returns_400_for_unreadable_body(client_for):
+    agent = FakeAgent()
+
+    response = client_for(agent).post(
+        "/ask",
+        content='{"question": "qué"}'.encode("latin-1"),
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 400
+    assert agent.questions == []
+
+
 def test_ac2_validation_error_does_not_repeat_input(client_for):
     response = client_for(FakeAgent()).post("/ask", json={"question": ["patient-secret"]})
 
